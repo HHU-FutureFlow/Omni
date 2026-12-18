@@ -74,6 +74,9 @@ DMMotorInstance *DMMotorInit(Motor_Init_Config_s *config)
     PIDInit(&motor->angle_PID, &config->controller_param_init_config.angle_PID);
     motor->other_angle_feedback_ptr = config->controller_param_init_config.other_angle_feedback_ptr;
     motor->other_speed_feedback_ptr = config->controller_param_init_config.other_speed_feedback_ptr;
+    motor->speed_feedforward_ptr = config->controller_param_init_config.speed_feedforward_ptr;
+    motor->current_feedforward_ptr = config->controller_param_init_config.current_feedforward_ptr;
+
 
     config->can_init_config.can_module_callback = DMMotorDecode;
     config->can_init_config.id = motor;
@@ -119,7 +122,7 @@ void DMMotorOuterLoop(DMMotorInstance *motor, Closeloop_Type_e type)
 //@Todo: 目前只实现了力控，更多位控PID等请自行添加
 void DMMotorTask(void const *argument)
 {
-    float  pid_ref, set;
+    
     DMMotorInstance *motor = (DMMotorInstance *)argument;
    //DM_Motor_Measure_s *measure = &motor->measure;
     Motor_Control_Setting_s *setting = &motor->motor_settings;
@@ -128,16 +131,58 @@ void DMMotorTask(void const *argument)
     DMMotor_Send_s motor_send_mailbox;
     while (1)
     {
-        pid_ref = motor->pid_ref;
-        
-        set = pid_ref;
+        float ref = motor->pid_ref;
+        float measure;
+        float torque_ref = ref;
+
         if (setting->motor_reverse_flag == MOTOR_DIRECTION_REVERSE)
-            set *= -1;
-       
-        LIMIT_MIN_MAX(set, DM_T_MIN, DM_T_MAX);
+            ref = -ref;
+
+        if ((setting->close_loop_type & ANGLE_LOOP) &&
+            setting->outer_loop_type == ANGLE_LOOP)
+        {
+            measure = setting->angle_feedback_source == OTHER_FEED
+                        ? *motor->other_angle_feedback_ptr
+                        : motor->measure.position;
+
+            ref = PIDCalculate(&motor->angle_PID, measure, ref);
+        }
+
+        if ((setting->close_loop_type & SPEED_LOOP) &&
+            (setting->outer_loop_type == ANGLE_LOOP ||
+            setting->outer_loop_type == SPEED_LOOP))
+        {
+            if ((setting->feedforward_flag & SPEED_FEEDFORWARD) &&
+                motor->speed_feedforward_ptr != NULL)
+                ref += *motor->speed_feedforward_ptr;
+
+            measure = setting->speed_feedback_source == OTHER_FEED
+                        ? *motor->other_speed_feedback_ptr
+                        : motor->measure.velocity;
+
+            torque_ref = PIDCalculate(&motor->speed_PID, measure, ref);
+        }
+        else if (setting->outer_loop_type == ANGLE_LOOP)
+        {
+            torque_ref = ref;
+        }
+
+        if ((setting->feedforward_flag & CURRENT_FEEDFORWARD) &&
+            motor->current_feedforward_ptr != NULL)
+            torque_ref += *motor->current_feedforward_ptr;
+
+        if (setting->feedback_reverse_flag == FEEDBACK_DIRECTION_REVERSE)
+            torque_ref = -torque_ref;
+
+        LIMIT_MIN_MAX(torque_ref, DM_T_MIN, DM_T_MAX);
+
+        if (motor->stop_flag == MOTOR_STOP)
+            torque_ref = 0.0f;
+
         motor_send_mailbox.position_des = float_to_uint(0, DM_P_MIN, DM_P_MAX, 16);
         motor_send_mailbox.velocity_des = float_to_uint(0, DM_V_MIN, DM_V_MAX, 12);
-        motor_send_mailbox.torque_des = float_to_uint(pid_ref, DM_T_MIN, DM_T_MAX, 12);
+       motor_send_mailbox.torque_des = float_to_uint(torque_ref, DM_T_MIN, DM_T_MAX, 12);
+
         motor_send_mailbox.Kp = 0;
         motor_send_mailbox.Kd = 0;
 
