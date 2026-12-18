@@ -1,0 +1,45 @@
+# ---- 构建产物 ----
+cmake-build-*/
+build/
+out/
+*.o
+*.a
+!chassis/Middlewares/ST/ARM/DSP/Lib/libCMSISDSP.a
+!gimbal/Middlewares/ST/ARM/DSP/Lib/libCMSISDSP.a
+*.so
+*.elf
+*.bin
+*.hex
+*.map
+*.lst
+*.axf
+*.d
+*.srec
+*.ihex
+
+# ---- IDE / 编辑器 ----
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ---- 日志 / 杂项 ----
+*.log
+*.tmp
+*.bak
+*.bak_*
+
+# ---- 生成/缓存 ----
+CMakeCache.txt
+compile_commands.json
+CMakeFiles/
+Makefile
+ninja*
+
+# ---- 固件烧录临时 ----
+*.jlink
+*.openocd
