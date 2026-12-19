@@ -55,16 +55,16 @@ void GimbalInit()
         },
         .controller_param_init_config = {
             .angle_PID = {
-                .Kp = 8,
-                .Ki = 0,
+                .Kp = 90,
+                .Ki = 20,
                 .Kd = 0,
                 .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit ,
-                .IntegralLimit = 100,
-                .MaxOut = 500,
+                .IntegralLimit = 1000,
+                .MaxOut = 3000,
             },
             .speed_PID = {
-                .Kp = 60, 
-                .Ki = 25, 
+                .Kp = 100, 
+                .Ki = 30, 
                 .Kd = 0,   // 0
                 .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit ,
                 .IntegralLimit = 2500,

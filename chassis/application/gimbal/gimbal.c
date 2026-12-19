@@ -13,8 +13,8 @@ float debug_yaw_now=0.0f;
 
 static float yaw_speed_ff = 0.0f;// yaw速度前馈(deg/s,视觉下发)
 static float yaw_output_ff = 0.0f;   // yaw输出前馈(加速度前馈换算电流)
-static float yaw_speed_ff_gain = 1.0f;// yaw速度前馈增益
-static float yaw_acc_ff_gain = 0.0f; // yaw加速度前馈增益
+static float yaw_speed_ff_gain = -1.0f;// yaw速度前馈增益
+static float yaw_acc_ff_gain = -180.0f; // yaw加速度前馈增益
 static float yaw_gyro_deg;
 
 static DJIMotorInstance *yaw_motor;
@@ -40,21 +40,21 @@ void GimbalInit()
         },
         .controller_param_init_config = {
             .angle_PID = {
-                .Kp = 6, // 8
+                .Kp = 20, // 8
                 .Ki = 0,
-                .Kd = 0.0,
-                .DeadBand = 0.1,
-                .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit,
+                .Kd = 1.0,
+                .DeadBand = 0.0,
+                .Improve = PID_Integral_Limit,
                 .IntegralLimit = 100,
 
                 .MaxOut = 500,
             },
             .speed_PID = {
-                .Kp = 60, 
-                .Ki = 20, 
+                .Kp = 100, 
+                .Ki = 10, 
                 .Kd = 0,
-                .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit,
-                .IntegralLimit = 3000,
+                .Improve = PID_Integral_Limit,
+                .IntegralLimit = 30,
                 .MaxOut = 20000,
             },
             .other_angle_feedback_ptr = &yaw_cmd_recv.yaw_angle,
