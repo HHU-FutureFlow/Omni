@@ -36,14 +36,14 @@ void GimbalInit()
     Motor_Init_Config_s yaw_config = {
         .can_init_config = {
             .can_handle = &hcan2,
-            .tx_id = 5,
+            .tx_id = 1,
         },
         .controller_param_init_config = {
             .angle_PID = {
                 .Kp = 20, // 8
                 .Ki = 0,
                 .Kd = 1.0,
-                .DeadBand = 0.0,
+                .DeadBand = 0.1,
                 .Improve = PID_Integral_Limit,
                 .IntegralLimit = 100,
 
@@ -54,7 +54,7 @@ void GimbalInit()
                 .Ki = 10, 
                 .Kd = 0,
                 .Improve = PID_Integral_Limit,
-                .IntegralLimit = 30,
+                .IntegralLimit = 3000,
                 .MaxOut = 20000,
             },
             .other_angle_feedback_ptr = &yaw_cmd_recv.yaw_angle,

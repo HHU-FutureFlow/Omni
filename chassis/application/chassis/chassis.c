@@ -238,7 +238,7 @@ static void UpdatePowerFeedback(void)
 {
     static uint8_t divider, last_source, last_level = 1U;
     static PowerDivision_e last_division = PM_DIVISION_INFANTRY;
-    enum { NONE, METER, CAP, REFEREE };
+    enum { NONE, METER, CAP };
     uint8_t source = NONE;
     float measured = 0.0f;
     uint32_t seq = 0;
@@ -280,8 +280,6 @@ static void UpdatePowerFeedback(void)
     if (heat_ok)
     {
         tx.buff_energy = heat.buffer_energy;
-        if (isfinite(heat.chassis_power) && heat.chassis_power > 0.0f)
-            tx.chassis_power_x100 = (uint16_t)(fminf(655.0f, heat.chassis_power) * 100.0f);
     }
 
     const uint8_t cap_ok = cap_online && msg.fault == 0U &&
@@ -303,12 +301,8 @@ static void UpdatePowerFeedback(void)
         measured = msg.power * 0.1f;
         seq = cap_seq;
     }
-    else if (heat_ok && isfinite(heat.chassis_power) && heat.chassis_power > 0.1f)
-    {
-        source = REFEREE;
-        measured = heat.chassis_power;
-        seq = status.power_seq;
-    }
+    // 2027 版裁判协议 0x0202 已不再提供底盘功率(原字段改为 reserved_3),
+    // 故此处不再有"裁判功率"兜底测量源, 仅保留功率计与超电两路。
 
     // 不跨测量源拼接 RLS 窗口，也不重复使用同一帧更新参数。
     taskENTER_CRITICAL();

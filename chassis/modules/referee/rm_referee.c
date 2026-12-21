@@ -84,9 +84,6 @@ static void JudgeReadData(uint8_t *buff)
 				case ID_event_data: // 0x0101
 					memcpy(&referee_info.EventData, (buff + DATA_Offset), LEN_event_data);
 					break;
-				case ID_supply_projectile_action: // 0x0102
-					memcpy(&referee_info.SupplyProjectileAction, (buff + DATA_Offset), LEN_supply_projectile_action);
-					break;
 				case ID_game_robot_state: // 0x0201
 					if (referee_info.FrameHeader.DataLength != LEN_game_robot_state)
                         break;
@@ -108,9 +105,6 @@ static void JudgeReadData(uint8_t *buff)
 				case ID_buff_musk: // 0x0204
 					memcpy(&referee_info.BuffMusk, (buff + DATA_Offset), LEN_buff_musk);
 					break;
-				case ID_aerial_robot_energy: // 0x0205
-					memcpy(&referee_info.AerialRobotEnergy, (buff + DATA_Offset), LEN_aerial_robot_energy);
-					break;
 				case ID_robot_hurt: // 0x0206
 					memcpy(&referee_info.RobotHurt, (buff + DATA_Offset), LEN_robot_hurt);
 					break;
@@ -118,7 +112,9 @@ static void JudgeReadData(uint8_t *buff)
 					memcpy(&referee_info.ShootData, (buff + DATA_Offset), LEN_shoot_data);
 					break;
 				case ID_student_interactive: // 0x0301   syhtodo接收代码未测试
-					memcpy(&referee_info.ReceiveData, (buff + DATA_Offset), LEN_receive_data);
+					// 2027 版协议不再单列 LEN_receive_data, 数据段长度 = 交互数据头 + 自定义数据段
+					memcpy(&referee_info.ReceiveData, (buff + DATA_Offset),
+						   (uint16_t)(Interactive_Data_LEN_Head + Communicate_Data_LEN));
 					break;
 				}
 			}
@@ -160,6 +156,15 @@ referee_info_t *RefereeInit(UART_HandleTypeDef *referee_usart_handle)
 	};
 	referee_daemon = DaemonRegister(&daemon_conf);
 
+	return &referee_info;
+}
+
+/**
+ * @brief 获取裁判系统数据指针
+ * @return referee_info_t* 返回裁判系统反馈的数据,包括热量/血量/状态等
+ */
+referee_info_t *RefereeGetData(void)
+{
 	return &referee_info;
 }
 
