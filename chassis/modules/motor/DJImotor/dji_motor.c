@@ -116,7 +116,7 @@ static void MotorSenderGrouping(DJIMotorInstance *motor, CAN_Init_Config_s *conf
                 // 否则驱动器直接丢弃 0x1FE 整帧: 帧照发(tx_cnt 增长, fail=0)、电流指令打满 16384, 但电机零转矩、
                 // speed_aps=0、real_current 仅几十 mA(约 -40~-60). 换电机/刷固件/恢复出厂后须重新确认该开关.
                 // 其余 hcan2 GM6020(ID 2/3/4) 走槽位3(hcan2+0x1FF 电压控制帧)
-                motor_grouping = (motor_id == 0) ? 7 : 3;
+                motor_grouping = (motor_id == 0) ? 7 : 6;
             }
         }
         else

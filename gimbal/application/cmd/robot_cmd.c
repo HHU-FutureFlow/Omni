@@ -14,6 +14,9 @@ static uint8_t yaw_test_last_key_count;
 #include "robot_cmd.h"
 // module
 #include "remote_control.h"
+#if REMOTE_SRC == 2
+#include "vt_link.h" // VT02 图传键鼠(0x0304)解析
+#endif
 #include "ins_task.h"
 #include "master_process.h"
 #include "sp_protocol.h"
@@ -87,6 +90,10 @@ static Chassis_Ctrl_Cmd_s chassis_cmd_send;      // 发送给底盘应用的信�
 static Chassis_Upload_Data_s chassis_fetch_data; // 从底盘应用接收的反馈信息信息,底盘功率枪口热量与底盘运动状态等
 
 static RC_ctrl_t *rc_data;              // 遥控器数据,初始化时返回
+#if REMOTE_SRC == 2
+static RC_ctrl_t *vt_data;              // VT02 图传键鼠数据(VTLinkInit 返回)
+static uint8_t vt_estop_last_key_count; // VT02 B 键锁存急停: 按键计数变化即切换急停/恢复
+#endif
 static Vision_Recv_s *vision_recv_data; // 视觉接收数据指针,初始化时返回
 static Vision_Send_s vision_send_data;  // 视觉发送数据
 
@@ -167,7 +174,14 @@ void RobotCMDInit()
     //     },
     // };
     //bmi088_test = BMI088Register(&bmi088_config);
-#if REMOTE_SRC_VIDEO_LINK
+#if REMOTE_SRC == 2
+    // VT02 图传串口: 手册标 921600, 实测 115200 8N1, 故在启用 VT02 时把 USART6 重新初始化为 115200
+    huart6.Init.BaudRate = 115200;
+    if (HAL_UART_Init(&huart6) != HAL_OK)
+        LOGERROR("[CMD] USART6 re-init to 115200 for VT02 failed");
+    vt_data = VTLinkInit(&huart6); // VT02 键鼠帧(0x0304), 只提供鼠标/键盘, 无拨杆和开关
+    rc_data = vt_data;
+#elif REMOTE_SRC == 1
     rc_data = RemoteDataInit(&huart6);   // 图传链路(VT13/VT03)数据帧, huart6 921600 8N1
 #else
     rc_data = RemoteControlInit(&huart3); // SBUS, 需反相器(自研板 dbus 协议串口)
@@ -245,7 +259,7 @@ static void RemoteControlSet()
         chassis_cmd_send.chassis_mode = CHASSIS_NO_FOLLOW;
         gimbal_cmd_send.gimbal_mode = GIMBAL_FREE_MODE;
     }
-#if REMOTE_SRC_VIDEO_LINK
+#if REMOTE_SRC == 1
     else if (switch_is_up(rc_data[TEMP].rc.switch_right))
     {
         chassis_cmd_send.chassis_mode = CHASSIS_FOLLOW_GIMBAL_YAW;
@@ -312,15 +326,15 @@ static void MouseKeySet()
         chassis_cmd_send.chassis_mode = CHASSIS_NO_FOLLOW;
         gimbal_cmd_send.gimbal_mode = GIMBAL_FREE_MODE;
     }
-#if REMOTE_SRC_VIDEO_LINK
+#if REMOTE_SRC == 1
     else if (switch_is_up(rc_data[TEMP].rc.switch_right))
     {
         chassis_cmd_send.chassis_mode = CHASSIS_FOLLOW_GIMBAL_YAW;
         gimbal_cmd_send.gimbal_mode = GIMBAL_GYRO_MODE;
     }
 #endif
-    gimbal_cmd_send.yaw += (float)rc_data[TEMP].mouse.x / 660 * 10; // 系数待测
-    gimbal_cmd_send.pitch += (float)rc_data[TEMP].mouse.y / 660 * 10;
+    gimbal_cmd_send.yaw += (float)rc_data[TEMP].mouse.x / 660 * 3; 
+    gimbal_cmd_send.pitch += (float)rc_data[TEMP].mouse.y / 660 * 3;
 
     switch (rc_data[TEMP].key_count[KEY_PRESS][Key_Z] % 3) // Z键设置弹速
     {
@@ -510,17 +524,42 @@ static void VisionAimSet(void)
     }
 }
 
+/** @brief 软停机: 将云台/底盘/发射全部置零力并停发射, 不改变 robot_state. */
+static void SoftStop(void)
+{
+    gimbal_cmd_send.gimbal_mode = GIMBAL_ZERO_FORCE;
+    gimbal_cmd_send.yaw_vel = gimbal_cmd_send.yaw_acc = 0.0f;
+    gimbal_cmd_send.pitch_vel = gimbal_cmd_send.pitch_acc = 0.0f;
+    chassis_cmd_send.vx = chassis_cmd_send.vy = chassis_cmd_send.wz = 0.0f;
+    chassis_cmd_send.chassis_mode = CHASSIS_ZERO_FORCE;
+    shoot_cmd_send.shoot_mode = SHOOT_OFF;
+    shoot_cmd_send.friction_mode = FRICTION_OFF;
+    shoot_cmd_send.load_mode = LOAD_STOP;
+}
+
 /** @brief 遥控失联或拨轮急停后锁定输出，按当前遥控源的恢复方式解除。 */
 static void EmergencyHandler()
 {
-#if REMOTE_SRC_VIDEO_LINK
-    static uint8_t last_pause;
-    uint8_t resume = rc_data[TEMP].rc.pause && !last_pause;
-    last_pause = rc_data[TEMP].rc.pause;
-    uint8_t online = RemoteDataIsOnline();
+#if REMOTE_SRC == 2
+    // VT02 无拨杆/开关/拨轮: 链路失联只软停机(零力+停发射)不锁存急停, 链路恢复自动可操控;
+    // B 键在 RobotCMDTask 中翻转 robot_state 实现手动急停/恢复.
+    uint8_t online = VTLinkIsOnline();
+    if (!online || robot_state == ROBOT_STOP)
+    {
+        SoftStop();
+        return;
+    }
 #else
-    uint8_t resume = switch_is_up(rc_data[TEMP].rc.switch_right);
-    uint8_t online = RemoteControlIsOnline();
+    uint8_t resume;
+    uint8_t online;
+#if REMOTE_SRC == 1
+    static uint8_t last_pause;
+    resume = rc_data[TEMP].rc.pause && !last_pause;
+    last_pause = rc_data[TEMP].rc.pause;
+    online = RemoteDataIsOnline();
+#else
+    resume = switch_is_up(rc_data[TEMP].rc.switch_right);
+    online = RemoteControlIsOnline();
 #endif
     // 急停和失联优先，恢复按键不能覆盖同一周期的停机请求。
     if (!online || rc_data[TEMP].rc.dial > 300 || robot_state == ROBOT_STOP)
@@ -528,14 +567,7 @@ static void EmergencyHandler()
         if (robot_state != ROBOT_STOP)
             LOGERROR("[CMD] emergency stop!");
         robot_state = ROBOT_STOP;
-        gimbal_cmd_send.gimbal_mode = GIMBAL_ZERO_FORCE;
-        gimbal_cmd_send.yaw_vel = gimbal_cmd_send.yaw_acc = 0.0f;
-        gimbal_cmd_send.pitch_vel = gimbal_cmd_send.pitch_acc = 0.0f;
-        chassis_cmd_send.vx = chassis_cmd_send.vy = chassis_cmd_send.wz = 0.0f;
-        chassis_cmd_send.chassis_mode = CHASSIS_ZERO_FORCE;
-        shoot_cmd_send.shoot_mode = SHOOT_OFF;
-        shoot_cmd_send.friction_mode = FRICTION_OFF;
-        shoot_cmd_send.load_mode = LOAD_STOP;
+        SoftStop();
         if (online && rc_data[TEMP].rc.dial <= 300 && resume)
         {
             robot_state = ROBOT_READY;
@@ -546,13 +578,34 @@ static void EmergencyHandler()
         }
         return;
     }
-#if !REMOTE_SRC_VIDEO_LINK
+#if REMOTE_SRC == 0
     if (switch_is_up(rc_data[TEMP].rc.switch_right))
     {
         gimbal_cmd_send.gimbal_mode = GIMBAL_GYRO_MODE;
         if (switch_is_down(rc_data[TEMP].rc.switch_left))
             shoot_cmd_send.shoot_mode = SHOOT_ON;
     }
+#endif
+#endif
+}
+
+/**
+ * @brief 判断当前是否处于视觉自瞄模式:
+ *        1) 左侧开关[中] -> 视觉自瞄(SBUS/图传链路);
+ *        2) 键鼠模式下(左开关[上])按住鼠标右键 -> 临时切入视觉自瞄;
+ *        3) VT02: 无拨杆/开关, 链路在线即键鼠模式, 按住鼠标右键即视觉模式.
+ *        与 SPProtocolSetMode 上报共用同一判据, 保证云台与视觉端握手一致.
+ */
+static uint8_t IsVisionMode(void)
+{
+#if REMOTE_SRC == 2
+    return VTLinkIsOnline() && rc_data[TEMP].mouse.press_r;
+#else
+    if (switch_is_mid(rc_data[TEMP].rc.switch_left))
+        return 1;
+    if (switch_is_up(rc_data[TEMP].rc.switch_left) && rc_data[TEMP].mouse.press_r)
+        return 1;
+    return 0;
 #endif
 }
 
@@ -578,21 +631,57 @@ void RobotCMDTask()
     gimbal_cmd_send.pitch_vel = gimbal_cmd_send.pitch_acc = 0.0f;
     dbg_vision_yaw_vel = dbg_vision_yaw_acc = 0.0f;
     dbg_vision_pitch_vel = dbg_vision_pitch_acc = 0.0f;
-    // 根据左开关选择控制来源。
+    // 根据遥控源的档位选择控制模式
+#if REMOTE_SRC == 2
+    // VT02: B 键计数变化切换急停/恢复;
+    // 按住鼠标右键临时切入视觉自瞄(IsVisionMode);
+    // 链路离线(无任何合法帧)时全部置零力并停发射, 不沿用上一帧指令;
+    // 此处仅软停机不锁存急停, 链路恢复后由 EmergencyHandler 放行自动回到可操控.
+    if (!VTLinkIsOnline())
+    {
+        gimbal_cmd_send.gimbal_mode = GIMBAL_ZERO_FORCE;
+        chassis_cmd_send.chassis_mode = CHASSIS_ZERO_FORCE;
+        chassis_cmd_send.vx = 0.0f;
+        chassis_cmd_send.vy = 0.0f;
+        shoot_cmd_send.shoot_mode = SHOOT_OFF;
+        shoot_cmd_send.friction_mode = FRICTION_OFF;
+        shoot_cmd_send.load_mode = LOAD_STOP;
+    }
+    else
+    {
+        if (rc_data[TEMP].key_count[KEY_PRESS][Key_B] != vt_estop_last_key_count)
+            robot_state = robot_state == ROBOT_STOP ? ROBOT_READY : ROBOT_STOP;
+        vt_estop_last_key_count = rc_data[TEMP].key_count[KEY_PRESS][Key_B];
+
+        if (robot_state != ROBOT_STOP)
+        {
+            chassis_cmd_send.chassis_mode = CHASSIS_NO_FOLLOW;
+            gimbal_cmd_send.gimbal_mode = GIMBAL_GYRO_MODE;
+            // 键鼠始终生效(底盘WASD/按键设置); 按住右键时再由视觉接管云台与开火
+            MouseKeySet();
+            if (IsVisionMode())
+                VisionAimSet();
+        }
+    }
+#else
     if (switch_is_down(rc_data[TEMP].rc.switch_left)) // 遥控器左侧开关状态为[下],遥控器控制
         RemoteControlSet();
-    else if (switch_is_up(rc_data[TEMP].rc.switch_left)) // 遥控器左侧开关状态为[上],键盘控制
-        MouseKeySet();
-    else if (switch_is_mid(rc_data[TEMP].rc.switch_left))
+    else if (IsVisionMode()) // 视觉自瞄: 左开关[中], 或键鼠档(左[上])按住鼠标右键
     {
-#if REMOTE_SRC_VIDEO_LINK
+#if REMOTE_SRC == 1
         gimbal_cmd_send.gimbal_mode = switch_is_mid(rc_data[TEMP].rc.switch_right)
                                           ? GIMBAL_FREE_MODE : GIMBAL_GYRO_MODE;
 #endif
+        // 键鼠档(左[上])按住右键临时视觉: 先走键鼠(底盘WASD/按键设置), 再由视觉接管云台与开火
+        if (switch_is_up(rc_data[TEMP].rc.switch_left))
+            MouseKeySet();
         VisionAimSet();
     }
+    else if (switch_is_up(rc_data[TEMP].rc.switch_left)) // 遥控器左侧开关状态为[上],键盘控制
+        MouseKeySet();
     else
         robot_state = ROBOT_STOP;
+#endif // REMOTE_SRC == 2
 
 #if YAW_STEP_TEST_ENABLE
     YawStepTestSet(switch_is_up(rc_data[TEMP].rc.switch_left));
@@ -604,8 +693,8 @@ void RobotCMDTask()
     if (robot_state != ROBOT_READY || chassis_cmd_send.chassis_mode == CHASSIS_ZERO_FORCE)
         chassis_cmd_send.cap_discharge = 0U;
 
-    // SP 协议上报模式仅由左开关[中]门控(视觉mode); 云台 gimbal_mode 由右开关决定, 两路不可混淆
-    SPProtocolSetMode(switch_is_mid(rc_data[TEMP].rc.switch_left) ? 1 : 0);
+    // SP 协议上报模式: 视觉自瞄(左开关[中], 或键鼠档按住右键, 或 VT02 在线且按住右键)时上报 1
+    SPProtocolSetMode(IsVisionMode() ? 1 : 0);
 
     // VarScope 桥接: 实测接收频率(无条件刷新, 与左开关档位无关, 便于任意模式下观测链路)
     dbg_vision_rx_freq_hz = sp_rx_freq_hz;

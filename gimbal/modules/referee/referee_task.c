@@ -54,7 +54,7 @@ void UITask()
 {
     RobotModeTest(Interactive_data); // 测试用函数，实现模式自动变化,用于检查该任务和裁判系统是否连接正常
     MyUIRefresh(referee_recv_info, Interactive_data);
-    dbg_bullet_speed = referee_recv_info->ShootData.bullet_speed; // VarScope: 裁判反馈弹速
+    dbg_bullet_speed = referee_recv_info->ShootData.initial_speed; // VarScope: 裁判反馈弹速(2027: initial_speed)
 }
 
 static Graph_Data_t UI_shoot_line[10]; // 射击准线

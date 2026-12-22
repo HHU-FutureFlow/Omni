@@ -7,6 +7,10 @@
 #include "bsp_dwt.h"
 #include "general_def.h"
 #include "can_comm.h"
+#include "heat_control.h"
+#include "rm_referee.h"
+
+//#define HEAT_TEST_MODE /* [TODO] 接裁判系统后注释掉此行, 切回真实数据 */
 
 /* 对于双发射机构的机器人,将下面的数据封装成结构体即可,生成两份shoot应用实例 */
 static DJIMotorInstance *loader; // 拨盘电机
@@ -53,6 +57,12 @@ static Shoot_Upload_Data_s shoot_feedback_data; // 来自cmd的发射控制信�
 
 // dwt定时,计算冷却用
 static float hibernate_time = 0, dead_time = 0;
+
+// 热量控制模块
+static HeatControl_Config_s heat_ctrl_cfg;
+static HeatControl_Input_s  heat_ctrl_in;
+
+volatile float dbg_burst_rate;
 
 void ShootInit()
 {
@@ -111,7 +121,8 @@ void ShootInit()
     };
     shoot_can_comm = CANCommInit(&shoot_comm_conf);
 
-
+    // 热量控制模块配置初始化
+    heat_ctrl_cfg = HeatControl_GetDefaultConfig();
 }
 
 /* 机器人发射机构控制核心任务 */
@@ -159,6 +170,26 @@ void ShootTask()
         return;
     }
 
+    /* 射击前统一填充热量数据 (每5ms一次) */
+    {
+        static uint32_t last_heat_update = 0;
+        float dt = (DWT_GetTimeline_ms() - last_heat_update) / 1000.0f;
+        last_heat_update = DWT_GetTimeline_ms();
+
+        /* 拨盘电机本周期转过的角度 (°) */
+        static float prev_loader_angle = 0.0f;
+        float angle_delta = (loader->measure.total_angle - prev_loader_angle)/ (REDUCTION_RATIO_LOADER * 2.0f);
+        prev_loader_angle = loader->measure.total_angle;
+
+#ifdef HEAT_TEST_MODE
+        HeatControl_FillTestInput(&heat_ctrl_in, angle_delta , dt);
+#else
+        heat_ctrl_in.heat_limit   = (float)RefereeGetData()->GameRobotState.shooter_barrel_heat_limit;
+        heat_ctrl_in.barrel_heat  = (float)RefereeGetData()->PowerHeatData.shooter_17mm_barrel_heat;
+        heat_ctrl_in.cooling_rate = (float)RefereeGetData()->GameRobotState.shooter_barrel_cooling_value;
+#endif
+    }
+
     // 若不在休眠状态,根据robotCMD传来的控制模式进行拨盘电机参考值设定和模式切换
     switch (shoot_cmd_recv.load_mode)
     {
@@ -169,23 +200,31 @@ void ShootTask()
         break;
     // 单发模式,根据鼠标按下的时间,触发一次之后需要进入不响应输入的状态(否则按下的时间内可能多次进入,导致多次发射)
     case LOAD_1_BULLET:                                                                     // 激活能量机关/干扰对方用,英雄用.
+        //if (!HeatControl_CanShoot(&heat_ctrl_in, 1, 10.0f)) /* 剩余热量不够打1发+10余量, 阻止 */
+            //break;
         DJIMotorOuterLoop(loader, ANGLE_LOOP);                                              // 切换到角度环
-        DJIMotorSetRef(loader, loader->measure.total_angle + ONE_BULLET_DELTA_ANGLE); // 控制量增加一发弹丸的角度
+        DJIMotorSetRef(loader, loader->measure.total_angle + ONE_BULLET_DELTA_ANGLE * REDUCTION_RATIO_LOADER*2); // 控制量增加一发弹丸的角度(电机轴, 乘减速比换算)
         hibernate_time = DWT_GetTimeline_ms();                                              // 记录触发指令的时间
         dead_time = 150;                                                                    // 完成1发弹丸发射的时间
         break;
     // 三连发,如果不需要后续可能删除
     case LOAD_3_BULLET:
-        DJIMotorOuterLoop(loader, ANGLE_LOOP);                                                  // 切换到速度环
-        DJIMotorSetRef(loader, loader->measure.total_angle + 3 * ONE_BULLET_DELTA_ANGLE); // 增加3发
+        //if (!HeatControl_CanShoot(&heat_ctrl_in, 3, 10.0f)) /* 3发×10 + 10热余量 = 40, 不够就拦 */
+            //break;
+        DJIMotorOuterLoop(loader, ANGLE_LOOP);                                                  // 切换到角度环
+        DJIMotorSetRef(loader, loader->measure.total_angle + 3 * ONE_BULLET_DELTA_ANGLE * REDUCTION_RATIO_LOADER*2); // 增加3发(电机轴, 乘减速比换算)
         hibernate_time = DWT_GetTimeline_ms();                                                  // 记录触发指令的时间
         dead_time = 300;                                                                        // 完成3发弹丸发射的时间
         break;
-    // 连发模式,对速度闭环,射频后续修改为可变,目前固定为1Hz
+    // 连发模式,对速度闭环,通过热量控制模块限制射速
     case LOAD_BURSTFIRE:
         DJIMotorOuterLoop(loader, SPEED_LOOP);
-        DJIMotorSetRef(loader, shoot_cmd_recv.shoot_rate * 360 * REDUCTION_RATIO_LOADER / 8);
-        // x颗/秒换算成速度: 已知一圈的载弹量,由此计算出1s需要转的角度,注意换算角速度(DJIMotor的速度单位是angle per second)
+        {   
+            float safe_rate =8.0f;
+            //float safe_rate = HeatControl_GetBurstMotorSpeed(&heat_ctrl_in, &heat_ctrl_cfg);
+            dbg_burst_rate = safe_rate;
+            DJIMotorSetRef(loader, safe_rate * 360 * REDUCTION_RATIO_LOADER / 8*2);
+        }
         break;
     // 拨盘反转,对速度闭环,后续增加卡弹检测(通过裁判系统剩余热量反馈和电机电流)
     // 也有可能需要从switch-case中独立出来

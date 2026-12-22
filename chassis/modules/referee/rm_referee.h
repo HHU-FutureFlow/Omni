@@ -29,12 +29,10 @@ typedef struct
 	ext_game_result_t GameResult;						   // 0x0002
 	ext_game_robot_HP_t GameRobotHP;					   // 0x0003
 	ext_event_data_t EventData;							   // 0x0101
-	ext_supply_projectile_action_t SupplyProjectileAction; // 0x0102
 	ext_game_robot_state_t GameRobotState;				   // 0x0201
 	ext_power_heat_data_t PowerHeatData;				   // 0x0202
 	ext_game_robot_pos_t GameRobotPos;					   // 0x0203
 	ext_buff_musk_t BuffMusk;							   // 0x0204
-	aerial_robot_energy_t AerialRobotEnergy;			   // 0x0205
 	ext_robot_hurt_t RobotHurt;							   // 0x0206
 	ext_shoot_data_t ShootData;							   // 0x0207
 
@@ -87,6 +85,12 @@ typedef struct
  * @return referee_info_t* 返回裁判系统反馈的数据,包括热量/血量/状态等
  */
 referee_info_t *RefereeInit(UART_HandleTypeDef *referee_usart_handle);
+
+/**
+ * @brief 获取裁判系统数据指针,包括热量/血量/状态等
+ * @return referee_info_t* 返回裁判系统反馈的数据
+ */
+referee_info_t *RefereeGetData(void);
 
 /**
  * @brief UI绘制和交互数的发送接口,由UI绘制任务和多机通信函数调用
