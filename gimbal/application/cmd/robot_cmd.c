@@ -363,13 +363,15 @@ static void MouseKeySet()
         shoot_cmd_send.load_mode = LOAD_BURSTFIRE;
         break;
     }
-    switch (rc_data[TEMP].key_count[KEY_PRESS][Key_R] % 2) // R键开关弹舱
+    switch (rc_data[TEMP].key_count[KEY_PRESS][Key_R] % 2) // R键开关小陀螺
     {
     case 0:
-        shoot_cmd_send.lid_mode = LID_OPEN;
+        chassis_cmd_send.chassis_mode = CHASSIS_NO_FOLLOW;
+        gimbal_cmd_send.gimbal_mode = GIMBAL_GYRO_MODE;
         break;
     default:
-        shoot_cmd_send.lid_mode = LID_CLOSE;
+        chassis_cmd_send.chassis_mode = CHASSIS_ROTATE;
+        gimbal_cmd_send.gimbal_mode = GIMBAL_GYRO_MODE;
         break;
     }
     switch (rc_data[TEMP].key_count[KEY_PRESS][Key_F] % 2) // F键开关摩擦轮
