@@ -48,6 +48,25 @@ static Referee_Interactive_info_t ui_data;
 static SuperCapInstance *cap;
 static float chassis_vx, chassis_vy;
 static float vt_lf, vt_rf, vt_lb, vt_rb;
+
+/* 轮速正解(编码器 -> 整车速度): 用于 VarScope 观测实车真实速度.
+ * 单位与底盘速度命令口径一致: vx/vy [mm/s], wz [deg/s].
+ * body  = 车体坐标系(x前 y左), 由四轮输出轴角速度反算;
+ * gimbal= 云台枪口坐标系(y 轴 = 枪口朝向), body 经 offset_angle 反向旋转得到. */
+volatile float chassis_dbg_spd_vx_body;
+volatile float chassis_dbg_spd_vy_body;
+volatile float chassis_dbg_spd_wz;
+volatile float chassis_dbg_spd_vx_gimbal;
+volatile float chassis_dbg_spd_vy_gimbal;
+
+/* float -> int16 饱和转换: 板间只传 3 个 int16 速度字段(见 Chassis_Upload_Data_s),
+ * 防止异常值(传感器跳变/除零)超出 int16 范围后被截断成反号 */
+static inline int16_t ChassisSpdToI16(float v)
+{
+    if (v > 32767.0f) { return 32767; }
+    if (v < -32768.0f) { return -32768; }
+    return (int16_t)v;
+}
 static float OutputShaftSpeedToMotorRef(float output_shaft_speed)
 {
 #if CHASSIS_USE_N630_VESC
@@ -220,8 +239,36 @@ static void LimitChassisOutput()
 #endif
 }
 
+/* 四轮正解公式依据 OmniCalculate() 的逆解(全向轮, CHASSIS_TYPE=0):
+ *   vt_lf = (-c*vx - c*vy + wz*WZ_WHEEL)/R, vt_rf = (-c*vx + c*vy + wz*WZ_WHEEL)/R
+ *   vt_lb = ( c*vx - c*vy + wz*WZ_WHEEL)/R, vt_rb = ( c*vx + c*vy + wz*WZ_WHEEL)/R
+ * 其中 c = sqrt(2)/2. 四式加减可消去 w 项, 所以 vx/vy 只依赖左右轮速差, 不受原地旋转串扰.
+ * 局限: 本实现对应全向轮. 若切麦轮(CHASSIS_TYPE=1)需按 MecanumCalculate() 另行推导.
+ */
+#define OMNI_HALF_SQRT2 0.70710678f
+#define WZ_WHEEL_MM     (DEGREE_2_RAD * WHEEL_DIST_TO_CENTER) /* deg/s -> 轮子线速度 mm/s */
+
 static void EstimateSpeed()
 {
+    /* 转子 deg/s -> 输出轴 rad/s, 单位与 vt_lf 等目标量一致 */
+    float w_lf = MotorSpeedToOutputShaftSpeed(motor_lf->measure.speed_aps);
+    float w_rf = MotorSpeedToOutputShaftSpeed(motor_rf->measure.speed_aps);
+    float w_lb = MotorSpeedToOutputShaftSpeed(motor_lb->measure.speed_aps);
+    float w_rb = MotorSpeedToOutputShaftSpeed(motor_rb->measure.speed_aps);
+
+    /* 车体坐标系速度(x前 y左), 单位 mm/s 与 deg/s
+     * 由逆解反推: (vt_lb+vt_rb)-(vt_lf+vt_rf) = 4c*vx/R, (vt_rf+vt_rb)-(vt_lf+vt_lb) = 4c*vy/R
+     * 四轮求和消去 wz 项, 同时用四轮平均, 单轮打滑/噪声不会直接进最终值. */
+    chassis_dbg_spd_vx_body = RADIUS_WHEEL * ((w_lb + w_rb) - (w_lf + w_rf)) / (4.0f * OMNI_HALF_SQRT2);
+    chassis_dbg_spd_vy_body = RADIUS_WHEEL * ((w_rf + w_rb) - (w_lf + w_lb)) / (4.0f * OMNI_HALF_SQRT2);
+    chassis_dbg_spd_wz      = RADIUS_WHEEL * (w_lf + w_rf + w_lb + w_rb) / (4.0f * WZ_WHEEL_MM);
+
+    /* 车体系 -> 云台枪口系, 即 chassis_vx = vx*cos + vy*sin; chassis_vy = -vx*sin + vy*cos 的逆变换.
+     * 注意断链守门未冻结 offset_angle, 链路超时期间该旋转仍用最后一帧的角度. */
+    float cos_theta = arm_cos_f32(chassis_cmd_recv.offset_angle * DEGREE_2_RAD);
+    float sin_theta = arm_sin_f32(chassis_cmd_recv.offset_angle * DEGREE_2_RAD);
+    chassis_dbg_spd_vx_gimbal = chassis_dbg_spd_vx_body * cos_theta - chassis_dbg_spd_vy_body * sin_theta;
+    chassis_dbg_spd_vy_gimbal = chassis_dbg_spd_vx_body * sin_theta + chassis_dbg_spd_vy_body * cos_theta;
 }
 
 static PowerDivision_e PowerDivision(uint8_t id)
@@ -469,6 +516,12 @@ void ChassisTask()
 
     LimitChassisOutput();
     EstimateSpeed();
+
+    // 四轮正解整车速度回传云台板(云台板再经 SP 协议上报视觉):
+    // 枪口系 vx/vy [mm/s] + wz [deg/s], 底盘命令口径, 已由 EstimateSpeed() 用 offset_angle 反旋转
+    chassis_feedback_data.real_vx = ChassisSpdToI16(chassis_dbg_spd_vx_gimbal);
+    chassis_feedback_data.real_vy = ChassisSpdToI16(chassis_dbg_spd_vy_gimbal);
+    chassis_feedback_data.real_wz = ChassisSpdToI16(chassis_dbg_spd_wz);
 
 #ifdef ONE_BOARD
     PubPushMessage(chassis_pub, (void *)&chassis_feedback_data);

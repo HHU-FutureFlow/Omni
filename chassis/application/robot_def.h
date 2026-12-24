@@ -214,10 +214,14 @@ typedef struct
 #if defined(CHASSIS_BOARD) || defined(GIMBAL_BOARD) // 非单板的时候底盘还将imu数据回传(若有必要)
     // attitude_t chassis_imu_data;
 #endif
-    // 后续增加底盘的真实速度
-    // float real_vx;
-    // float real_vy;
-    // float real_wz;
+    /* 四轮正解整车速度(EstimateSpeed), 底盘板算 -> 板间透传 -> 云台板经 SP 协议上报视觉.
+     * 枪口系(经 offset_angle 反旋转): real_vx 沿枪口朝前(+前), real_vy 左移(+左), 单位 mm/s;
+     * real_wz 旋转角速度, 单位 deg/s(+逆时针).
+     * 用 int16 而非 float: 3 个 float 会把板间帧从 3 个分包撑到 4 个, int16 仍是 3 个,
+     * 且 1mm/s / 1deg/s 量化对视觉运动补偿足够. 改这里必须同步 chassis/gimbal 两侧 robot_def.h */
+    int16_t real_vx; // mm/s, +枪口朝前
+    int16_t real_vy; // mm/s, +向左
+    int16_t real_wz; // deg/s, +逆时针
 
     uint8_t rest_heat;           // 剩余枪口热量
     Bullet_Speed_e bullet_speed; // 弹速限制
