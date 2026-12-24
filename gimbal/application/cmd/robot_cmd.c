@@ -618,6 +618,12 @@ void RobotCMDTask()
     else
         SPProtocolSetBullet(15.0f, 0);
 
+    // 底盘整车速度上报(枪口系): 底盘板四轮正解 -> 板间透传 real_vx/real_vy[mm/s] + real_wz[deg/s]
+    // -> 这里换算成 m/s、rad/s 后交给 SP 帧, 供视觉做车体运动补偿; 板间未通时全为 0(视觉按车体静止处理)
+    SPProtocolSetChassisSpeed((float)chassis_fetch_data.real_vx * 0.001f,
+                              (float)chassis_fetch_data.real_vy * 0.001f,
+                              (float)chassis_fetch_data.real_wz * 0.01745329252f);
+
     // 设置视觉发送数据,还需增加加速度和角速度数据
     // VisionSetFlag(chassis_fetch_data.enemy_color,,chassis_fetch_data.bullet_speed)
 

@@ -30,6 +30,10 @@ typedef struct
     float pitch_vel;    // pitch 角速度
     float bullet_speed; // 弹速 m/s
     uint16_t bullet_count; // 累计发弹计数
+    /* 底盘四轮正解整车速度(枪口系), 底盘板算出经板间透传过来, 供视觉做车体运动补偿 */
+    float vx;           // 前进速度 m/s, +沿枪口朝前(枪口系 x)
+    float vy;           // 左移速度 m/s, +向左(枪口系 y)
+    float wz;           // 旋转角速度 rad/s, +逆时针(俯视)
     uint16_t crc16;     // 帧校验(小端, 计算范围=除本字段外全部)
 } SP_GimbalToVision_t;
 
@@ -70,6 +74,16 @@ void SPProtocolSetMode(uint8_t mode);
  * @brief 设置弹速与累计发弹数
  */
 void SPProtocolSetBullet(float speed, uint16_t count);
+
+/**
+ * @brief 设置上报的底盘整车速度(枪口系, 供视觉运动补偿)
+ * @param vx 前进速度 m/s, +沿枪口朝前
+ * @param vy 左移速度 m/s, +向左
+ * @param wz 旋转角速度 rad/s, +逆时针
+ * @note  数据源为底盘板经板间 CAN 透传的 real_vx/real_vy/real_wz(mm/s, deg/s),
+ *        单位换算由调用侧完成(见 robot_cmd.c); 未收到底盘数据时应传 0
+ */
+void SPProtocolSetChassisSpeed(float vx, float vy, float wz);
 
 /**
  * @brief 获取最近一帧视觉控制指令(校验通过才更新)

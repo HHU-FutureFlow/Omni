@@ -88,11 +88,35 @@ static uint8_t sp_send_mode = 0;       // 上报模式
 static float sp_bullet_speed = 15.0f;  // 弹速 m/s
 static uint16_t sp_bullet_count = 0;   // 累计发弹数
 
+/* 底盘整车速度上报值(枪口系, 由底盘板四轮正解 real_vx/real_vy/real_wz 换算而来):
+ *  - sp_chassis_vx [m/s] +枪口朝前, sp_chassis_vy [m/s] +向左, sp_chassis_wz [rad/s] +逆时针
+ *  - 底盘板未上电/板间断链时保持 0, 视觉端按"车体未动"处理, 不影响弹道解算本身 */
+static float sp_chassis_vx = 0.0f;
+static float sp_chassis_vy = 0.0f;
+static float sp_chassis_wz = 0.0f;
+
+/* ===== 速度上报观测变量(VarScope / CLion Watches, 纯观测) =====
+ * 判读: 架空枪口系前推, vx 应为正且与实际速度量级一致; 原地逆时针旋转 wz 为正;
+ *       底盘未上电时三个都为 0 => 板间速度链路没通(先看 chassis_fetch_data.real_* 侧) */
+volatile float dbg_sp_chassis_vx = 0.0f;
+volatile float dbg_sp_chassis_vy = 0.0f;
+volatile float dbg_sp_chassis_wz = 0.0f;
+
 void SPProtocolSetMode(uint8_t mode) { sp_send_mode = mode; }
 void SPProtocolSetBullet(float speed, uint16_t count)
 {
     sp_bullet_speed = speed;
     sp_bullet_count = count;
+}
+
+void SPProtocolSetChassisSpeed(float vx, float vy, float wz)
+{
+    sp_chassis_vx = vx;
+    sp_chassis_vy = vy;
+    sp_chassis_wz = wz;
+    dbg_sp_chassis_vx = vx; // VarScope: 本板最终上报值(m/s)
+    dbg_sp_chassis_vy = vy;
+    dbg_sp_chassis_wz = wz;
 }
 
 void SPProtocolSend(void)
@@ -140,6 +164,9 @@ void SPProtocolSend(void)
 
     tx.bullet_speed = sp_bullet_speed;
     tx.bullet_count = sp_bullet_count;
+    tx.vx = sp_chassis_vx;
+    tx.vy = sp_chassis_vy;
+    tx.wz = sp_chassis_wz;
 
     tx.crc16 = SPGetCRC16((uint8_t *)&tx, sizeof(tx) - sizeof(tx.crc16));
     USBTransmit((uint8_t *)&tx, sizeof(tx));

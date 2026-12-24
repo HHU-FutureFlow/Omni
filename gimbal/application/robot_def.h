@@ -29,7 +29,7 @@
 
 /* 机器人重要参数定义,注意根据不同机器人进行修改,浮点数需要以.0或f结尾,无符号以u结尾 */
 // 云台参数
-#define YAW_CHASSIS_ALIGN_ECD 6730  // 云台和底盘对齐指向相同方向时的电机编码器值,若对云台有机械改动需要修改
+#define YAW_CHASSIS_ALIGN_ECD 6114  // 云台和底盘对齐指向相同方向时的电机编码器值,若对云台有机械改动需要修改
 #define YAW_ECD_GREATER_THAN_4096 1 // ALIGN_ECD值是否大于4096,是为1,否为0;用于计算云台偏转角度
 #define PITCH_HORIZON_ECD 5680      // 云台处于水平位置时编码器值,若对云台有机械改动需要修改
 #define PITCH_MAX_ANGLE 37.0f           // 云台竖直方向最大角度 (注意反馈如果是陀螺仪，则填写陀螺仪的角度)
@@ -214,10 +214,14 @@ typedef struct
 #if defined(CHASSIS_BOARD) || defined(GIMBAL_BOARD) // 非单板的时候底盘还将imu数据回传(若有必要)
     // attitude_t chassis_imu_data;
 #endif
-    // 后续增加底盘的真实速度
-    // float real_vx;
-    // float real_vy;
-    // float real_wz;
+    /* 四轮正解整车速度(EstimateSpeed), 底盘板算 -> 板间透传 -> 云台板经 SP 协议上报视觉.
+     * 枪口系(经 offset_angle 反旋转): real_vx 沿枪口朝前(+前), real_vy 左移(+左), 单位 mm/s;
+     * real_wz 旋转角速度, 单位 deg/s(+逆时针).
+     * 用 int16 而非 float: 3 个 float 会把板间帧从 3 个分包撑到 4 个, int16 仍是 3 个,
+     * 且 1mm/s / 1deg/s 量化对视觉运动补偿足够. 改这里必须同步 chassis/gimbal 两侧 robot_def.h */
+    int16_t real_vx; // mm/s, +枪口朝前
+    int16_t real_vy; // mm/s, +向左
+    int16_t real_wz; // deg/s, +逆时针
 
     uint8_t rest_heat;           // 剩余枪口热量
     Bullet_Speed_e bullet_speed; // 弹速限制
